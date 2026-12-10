@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addTier,
   bookTickets,
+  cancelBooking,
   createEvent,
   createStore,
   listEventSummaries,
@@ -99,6 +100,21 @@ test('S04: publishing a missing event fails with NOT_FOUND', () => {
 test('inventory rejects invalid stores and summary options with VALIDATION', () => {
   assert.throws(() => listEventSummaries({}, {}), { code: 'VALIDATION' });
   assert.throws(() => listEventSummaries(createStore(), { publishedOnly: 'yes' }), { code: 'VALIDATION' });
+});
+
+test('a repeated booking cancellation fails with CONFLICT', () => {
+  const store = createStore();
+  const event = makeEvent(store);
+  const tier = addTier(store, event.id, { name: 'General', priceCents: 500, capacity: 1 });
+  const booking = bookTickets(store, {
+    eventId: event.id,
+    tierId: tier.id,
+    attendeeName: 'Ada',
+    quantity: 1,
+  });
+
+  cancelBooking(store, booking.reference);
+  assert.throws(() => cancelBooking(store, booking.reference), { code: 'CONFLICT' });
 });
 
 test('S06: booking two seats from a published event leaves one and creates a pending whole-cent booking', () => {

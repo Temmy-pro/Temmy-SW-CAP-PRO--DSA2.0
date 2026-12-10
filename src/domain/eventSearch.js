@@ -111,7 +111,9 @@ export function sortEvents(summaries, sortBy) {
   const compare = (first, second) => {
     let primaryOrder = 0;
     if (sortBy === 'date') {
-      primaryOrder = parseISODate(first.date).timestamp - parseISODate(second.date).timestamp;
+      parseISODate(first.date);
+      parseISODate(second.date);
+      primaryOrder = first.date.slice(0, 10).localeCompare(second.date.slice(0, 10));
     } else if (sortBy === 'price') {
       const firstPrice = getCheapestPrice(first);
       const secondPrice = getCheapestPrice(second);
