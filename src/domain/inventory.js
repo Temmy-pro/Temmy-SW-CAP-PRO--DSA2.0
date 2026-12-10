@@ -1,6 +1,7 @@
 import { DomainError } from './errors.js';
 import { newId, newReference } from './ids.js';
 import { Queue } from './waitlistQueue.js';
+import { parseISODate } from './dateUtils.js';
 
 function requireStore(store) {
   if (
@@ -70,6 +71,7 @@ export function createEvent(store, details = {}) {
   requireText(city, 'Event city');
   requireText(venue, 'Event venue');
   requireText(date, 'Event date');
+  parseISODate(date.trim());
 
   const id = newId();
   const event = {
@@ -79,6 +81,7 @@ export function createEvent(store, details = {}) {
     venue: venue.trim(),
     date: date.trim(),
     tiers: new Map(),
+    published: false,
   };
 
   if (store.events.has(id)) {
@@ -87,6 +90,51 @@ export function createEvent(store, details = {}) {
 
   store.events.set(id, event);
   return event;
+}
+
+export function publishEvent(store, eventId) {
+  requireStore(store);
+  const event = getEvent(store, eventId);
+
+  if (event.tiers.size === 0) {
+    throw new DomainError('INVALID_STATE', 'An event needs at least one ticket tier before it can be published.');
+  }
+
+  event.published = true;
+  return event;
+}
+
+export function listEventSummaries(store, options = {}) {
+  requireStore(store);
+  requireRecord(options, 'Event summary options');
+  const { publishedOnly = true } = options;
+  if (typeof publishedOnly !== 'boolean') {
+    throw new DomainError('VALIDATION', 'publishedOnly must be a boolean.');
+  }
+
+  const summaries = [];
+  for (const event of store.events.values()) {
+    if (publishedOnly && event.published !== true) {
+      continue;
+    }
+
+    summaries.push({
+      id: event.id,
+      title: event.title,
+      city: event.city,
+      venue: event.venue,
+      date: event.date,
+      tiers: Array.from(event.tiers.values(), (tier) => ({
+        id: tier.id,
+        name: tier.name,
+        priceCents: tier.priceCents,
+        capacity: tier.capacity,
+        available: tier.available,
+      })),
+    });
+  }
+
+  return summaries;
 }
 
 export function addTier(store, eventId, details = {}) {
@@ -152,7 +200,7 @@ export function bookTickets(store, details = {}) {
     attendeeName: attendeeName.trim(),
     quantity,
     totalCents,
-    status: 'confirmed',
+    status: 'pending',
   };
 
   tier.available -= quantity;
