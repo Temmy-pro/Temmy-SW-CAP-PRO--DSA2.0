@@ -3,6 +3,11 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../domain/errors.js';
+import { mockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { MemoryRepository } from '../repositories/memory.js';
+import { createBookingService } from '../services/bookingService.js';
+import { createEventService } from '../services/eventService.js';
+import { registerApiRoutes } from './apiRoutes.js';
 import { Router } from './router.js';
 
 const DEFAULT_PUBLIC_DIRECTORY = resolve(
@@ -45,8 +50,14 @@ function errorStatus(error) {
   if (error.code === 'NOT_FOUND') {
     return 404;
   }
+  if (error.code === 'FORBIDDEN') {
+    return 403;
+  }
   if (['VALIDATION', 'INVALID_JSON'].includes(error.code)) {
     return 400;
+  }
+  if (error.code === 'PAYMENT_DECLINED') {
+    return 402;
   }
   if (['CONFLICT', 'INVALID_STATE', 'INVALID_TRANSITION', 'SOLD_OUT'].includes(error.code)) {
     return 409;
@@ -158,11 +169,20 @@ async function readStaticFile(publicDirectory, requestPath) {
   };
 }
 
-export function createApp({ publicDirectory = DEFAULT_PUBLIC_DIRECTORY, router = new Router() } = {}) {
+export function createApp({
+  publicDirectory = DEFAULT_PUBLIC_DIRECTORY,
+  router = new Router(),
+  repository = new MemoryRepository(),
+  paymentGateway = mockPaymentGateway,
+} = {}) {
   if (!(router instanceof Router)) {
     throw new TypeError('The HTTP app requires a Router instance.');
   }
 
+  registerApiRoutes(router, {
+    eventService: createEventService(repository),
+    bookingService: createBookingService(repository, paymentGateway),
+  });
   router.add('GET', '/health', () => ({
     statusCode: 200,
     body: { status: 'ok' },
