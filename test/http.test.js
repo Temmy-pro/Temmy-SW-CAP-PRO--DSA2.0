@@ -55,17 +55,27 @@ test('unexpected errors return a generic message without a stack trace', async (
   const router = new Router().add('GET', '/api/failure', () => {
     throw new Error('private failure details');
   });
+  const loggedErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (error) => loggedErrors.push(error);
 
-  await withServer(createApp({ router }), async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/api/failure`);
-    const body = await response.text();
+  try {
+    await withServer(createApp({ router }), async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/failure`);
+      const body = await response.text();
 
-    assert.equal(response.status, 500);
-    assert.deepEqual(JSON.parse(body), {
-      error: { code: 'INTERNAL_SERVER_ERROR', message: 'Internal server error.' },
+      assert.equal(response.status, 500);
+      assert.deepEqual(JSON.parse(body), {
+        error: { code: 'INTERNAL_SERVER_ERROR', message: 'Internal server error.' },
+      });
+      assert.doesNotMatch(body, /private failure details|Error:|at /);
     });
-    assert.doesNotMatch(body, /private failure details|Error:|at /);
-  });
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(loggedErrors.length, 1);
+  assert.equal(loggedErrors[0].message, 'private failure details');
 });
 
 test('static files are served from the public directory without allowing traversal', async () => {
