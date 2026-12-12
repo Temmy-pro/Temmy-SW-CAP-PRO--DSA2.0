@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeSort } from '../src/domain/sorting.js';
+import { mergeSort } from './sorting.js';
 
 test('mergeSort returns a stable, sorted copy without changing its input', () => {
   const first = { key: 2, order: 'first' };
