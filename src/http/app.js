@@ -139,7 +139,12 @@ async function readStaticFile(publicDirectory, requestPath) {
     throw new HttpError(400, 'INVALID_PATH', 'Request path contains invalid encoding.');
   }
 
-  const relativeRequestPath = decodedPath === '/' ? 'index.html' : decodedPath.slice(1);
+  const relativeRequestPath =
+    decodedPath === '/'
+      ? 'index.html'
+      : decodedPath === '/docs' || decodedPath === '/docs/'
+        ? 'api-docs.html'
+        : decodedPath.slice(1);
   const candidate = resolve(realPublicDirectory, relativeRequestPath);
   if (!isWithinDirectory(realPublicDirectory, candidate)) {
     return undefined;
