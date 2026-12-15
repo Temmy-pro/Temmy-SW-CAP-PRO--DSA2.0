@@ -83,6 +83,7 @@ test('static files are served from the public directory without allowing travers
   const publicDirectory = join(directory, 'public');
   await mkdir(publicDirectory);
   await writeFile(join(publicDirectory, 'index.html'), '<h1>Tickets</h1>');
+  await writeFile(join(publicDirectory, 'api-docs.html'), '<h1>API docs</h1>');
   await writeFile(join(directory, 'secret.txt'), 'not public');
 
   try {
@@ -90,6 +91,10 @@ test('static files are served from the public directory without allowing travers
       const pageResponse = await fetch(`${baseUrl}/`);
       assert.equal(pageResponse.status, 200);
       assert.equal(await pageResponse.text(), '<h1>Tickets</h1>');
+
+      const docsResponse = await fetch(`${baseUrl}/docs`);
+      assert.equal(docsResponse.status, 200);
+      assert.equal(await docsResponse.text(), '<h1>API docs</h1>');
 
       const traversalResponse = await fetch(`${baseUrl}/..%2fsecret.txt`);
       assert.equal(traversalResponse.status, 404);

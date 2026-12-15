@@ -4,7 +4,7 @@
   "info": {
     "title": "Event Ticketing System API",
     "version": "1.0.0",
-    "description": "API documentation for the Event Ticketing System. Supports event creation, ticket tier management, event publishing, event searching, booking, payment, and cancellation."
+    "description": "Create an event with POST /api/events, add at least one ticket tier with POST /api/events/{id}/tiers, then publish it with POST /api/events/{id}/publish. Use the same x-user-id for all organizer operations. Draft events do not appear in GET /api/events."
   },
   "servers": [
     {
@@ -55,6 +55,7 @@
     "/api/events": {
       "post": {
         "summary": "Create an event",
+        "description": "Creates a draft event. Copy the returned id, add a ticket tier, then publish the event before it appears in the public event list.",
         "security": [{ "UserIdHeader": [] }],
         "requestBody": {
           "required": true,
@@ -83,13 +84,45 @@
                 },
                 "required": ["title", "city", "venue", "date"],
                 "additionalProperties": true
+              },
+              "example": {
+                "title": "Lagos Tech Meetup",
+                "city": "Lagos",
+                "venue": "Central Hall",
+                "date": "2027-01-20"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Event created successfully"
+            "description": "Draft event created. Save its id for the ticket-tier and publish operations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "city": { "type": "string" },
+                    "venue": { "type": "string" },
+                    "date": { "type": "string", "format": "date" },
+                    "organizerId": { "type": "string" },
+                    "published": { "type": "boolean" }
+                  },
+                  "required": ["id", "title", "city", "venue", "date", "organizerId", "published"]
+                },
+                "example": {
+                  "id": "event-id-from-response",
+                  "title": "Lagos Tech Meetup",
+                  "city": "Lagos",
+                  "venue": "Central Hall",
+                  "date": "2027-01-20",
+                  "organizerId": "organizer-1",
+                  "published": false
+                }
+              }
+            }
           }
         }
       },
@@ -114,6 +147,7 @@
     "/api/events/{id}/tiers": {
       "post": {
         "summary": "Add a ticket tier to an event",
+        "description": "Add at least one tier before publishing. Use the event id returned by POST /api/events and the same x-user-id.",
         "security": [{ "UserIdHeader": [] }],
         "parameters": [
           {
@@ -149,13 +183,42 @@
                 },
                 "additionalProperties": false,
                 "description": "Ticket tier details required by the event service."
+              },
+              "example": {
+                "name": "General",
+                "priceCents": 5000,
+                "capacity": 100
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Ticket tier created successfully"
+            "description": "Ticket tier created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "eventId": { "type": "string" },
+                    "name": { "type": "string" },
+                    "priceCents": { "type": "integer" },
+                    "capacity": { "type": "integer" },
+                    "available": { "type": "integer" }
+                  },
+                  "required": ["id", "eventId", "name", "priceCents", "capacity", "available"]
+                },
+                "example": {
+                  "id": "tier-id-from-response",
+                  "eventId": "event-id-from-response",
+                  "name": "General",
+                  "priceCents": 5000,
+                  "capacity": 100,
+                  "available": 100
+                }
+              }
+            }
           }
         }
       }
@@ -163,6 +226,7 @@
     "/api/events/{id}/publish": {
       "post": {
         "summary": "Publish an event",
+        "description": "Publishes the event so it appears in GET /api/events. The event must have at least one ticket tier; use the same x-user-id that created it.",
         "security": [{ "UserIdHeader": [] }],
         "parameters": [
           {
@@ -174,7 +238,47 @@
         ],
         "responses": {
           "200": {
-            "description": "Event published successfully"
+            "description": "Event published successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "city": { "type": "string" },
+                    "venue": { "type": "string" },
+                    "date": { "type": "string", "format": "date" },
+                    "organizerId": { "type": "string" },
+                    "published": { "type": "boolean" },
+                    "tiers": {
+                      "type": "array",
+                      "items": { "type": "object" }
+                    }
+                  },
+                  "required": ["id", "published", "tiers"]
+                },
+                "example": {
+                  "id": "event-id-from-response",
+                  "title": "Lagos Tech Meetup",
+                  "city": "Lagos",
+                  "venue": "Central Hall",
+                  "date": "2027-01-20",
+                  "organizerId": "organizer-1",
+                  "published": true,
+                  "tiers": [
+                    {
+                      "id": "tier-id-from-response",
+                      "eventId": "event-id-from-response",
+                      "name": "General",
+                      "priceCents": 5000,
+                      "capacity": 100,
+                      "available": 100
+                    }
+                  ]
+                }
+              }
+            }
           }
         }
       }

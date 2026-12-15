@@ -137,7 +137,9 @@ async function serveStaticFile(request, response, url, publicDirectory) {
     return false;
   }
 
-  const filePath = await findPublicFile(publicDirectory, url.pathname);
+  const pathname =
+    url.pathname === '/docs' || url.pathname === '/docs/' ? '/api-docs.html' : url.pathname;
+  const filePath = await findPublicFile(publicDirectory, pathname);
   if (filePath === undefined) {
     return false;
   }
