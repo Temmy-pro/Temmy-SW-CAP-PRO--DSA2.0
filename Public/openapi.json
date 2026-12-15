@@ -1,0 +1,255 @@
+
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Event Ticketing System API",
+    "version": "1.0.0",
+    "description": "API documentation for the Event Ticketing System. Supports event creation, ticket tier management, event publishing, event searching, booking, payment, and cancellation."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Local development server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "UserIdHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-user-id",
+        "description": "User identifier required by authenticated endpoints."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"]
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Check server health",
+        "responses": {
+          "200": {
+            "description": "Server is running"
+          }
+        }
+      }
+    },
+    "/api/events": {
+      "post": {
+        "summary": "Create an event",
+        "security": [{ "UserIdHeader": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Event details required by the event service.",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "city": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "venue": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                },
+                "required": ["title", "city", "venue", "date"],
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Event created successfully"
+          }
+        }
+      },
+      "get": {
+        "summary": "List and search events",
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "city", "in": "query", "schema": { "type": "string" } },
+          { "name": "from", "in": "query", "schema": { "type": "string" } },
+          { "name": "to", "in": "query", "schema": { "type": "string" } },
+          { "name": "maxPriceCents", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "onlyAvailable", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "sortBy", "in": "query", "schema": { "type": "string", "default": "date" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events retrieved successfully"
+          }
+        }
+      }
+    },
+    "/api/events/{id}/tiers": {
+      "post": {
+        "summary": "Add a ticket tier to an event",
+        "security": [{ "UserIdHeader": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "priceCents", "capacity"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Non-empty ticket tier name."
+                  },
+                  "priceCents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Whole-number ticket price in cents."
+                  },
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Positive whole-number tier capacity."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Ticket tier details required by the event service."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Ticket tier created successfully"
+          }
+        }
+      }
+    },
+    "/api/events/{id}/publish": {
+      "post": {
+        "summary": "Publish an event",
+        "security": [{ "UserIdHeader": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event published successfully"
+          }
+        }
+      }
+    },
+    "/api/bookings": {
+      "post": {
+        "summary": "Create a booking",
+        "security": [{ "UserIdHeader": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Booking details required by the booking service."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Booking created successfully"
+          }
+        }
+      }
+    },
+    "/api/bookings/{reference}/pay": {
+      "post": {
+        "summary": "Pay for a booking",
+        "security": [{ "UserIdHeader": [] }],
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Optional payment details."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment processed"
+          }
+        }
+      }
+    },
+    "/api/bookings/{reference}/cancel": {
+      "post": {
+        "summary": "Cancel a booking",
+        "security": [{ "UserIdHeader": [] }],
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Booking cancelled successfully"
+          }
+        }
+      }
+    }
+  }
+}
+

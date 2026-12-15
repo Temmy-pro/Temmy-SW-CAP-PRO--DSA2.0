@@ -1,237 +1,251 @@
-import { createServer } from 'node:http';
-import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { DomainError } from '../domain/errors.js';
-import { mockPaymentGateway } from '../lib/mockPaymentGateway.js';
-import { MemoryRepository } from '../repositories/memory.js';
-import { createBookingService } from '../services/bookingService.js';
-import { createEventService } from '../services/eventService.js';
-import { registerApiRoutes } from './apiRoutes.js';
-import { Router } from './router.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/http/app.js';
+import { charge } from '../src/lib/mockPaymentGateway.js';
 
-const DEFAULT_PUBLIC_DIRECTORY = resolve(
-  fileURLToPath(new URL('../../public/', import.meta.url)),
-);
-
-const CONTENT_TYPES = new Map([
-  ['.css', 'text/css; charset=utf-8'],
-  ['.html', 'text/html; charset=utf-8'],
-  ['.js', 'text/javascript; charset=utf-8'],
-  ['.json', 'application/json; charset=utf-8'],
-  ['.svg', 'image/svg+xml'],
-  ['.txt', 'text/plain; charset=utf-8'],
-]);
-
-class HttpError extends Error {
-  constructor(statusCode, code, message) {
-    super(message);
-    this.statusCode = statusCode;
-    this.code = code;
-  }
-}
-
-function isWithinDirectory(directory, filePath) {
-  const relativePath = relative(directory, filePath);
-  return (
-    relativePath === '' ||
-    (relativePath !== '..' &&
-      !relativePath.startsWith(`..${sep}`) &&
-      !relativePath.startsWith(`../`) &&
-      !relativePath.startsWith(`..\\`) &&
-      !isAbsolute(relativePath))
-  );
-}
-
-function errorStatus(error) {
-  if (error instanceof HttpError) {
-    return error.statusCode;
-  }
-  if (error.code === 'NOT_FOUND') {
-    return 404;
-  }
-  if (error.code === 'FORBIDDEN') {
-    return 403;
-  }
-  if (['VALIDATION', 'INVALID_JSON'].includes(error.code)) {
-    return 400;
-  }
-  if (error.code === 'PAYMENT_DECLINED') {
-    return 402;
-  }
-  if (['CONFLICT', 'INVALID_STATE', 'INVALID_TRANSITION', 'SOLD_OUT'].includes(error.code)) {
-    return 409;
-  }
-  return 500;
-}
-
-function sendJson(response, statusCode, body) {
-  const content = JSON.stringify(body);
-  response.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(content),
+async function withServer(server, callback) {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
   });
-  response.end(content);
-}
 
-function sendError(response, error) {
-  if (response.headersSent) {
-    response.destroy();
-    return;
-  }
-
-  if (error instanceof HttpError || error instanceof DomainError) {
-    sendJson(response, errorStatus(error), {
-      error: { code: error.code, message: error.message },
+  const address = server.address();
+  try {
+    await callback(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
     });
-    return;
-  }
-
-  if (error instanceof URIError) {
-    sendJson(response, 400, {
-      error: { code: 'INVALID_PATH', message: 'Request path contains invalid encoding.' },
-    });
-    return;
-  }
-
-  console.error(error);
-  sendJson(response, 500, {
-    error: { code: 'INTERNAL_SERVER_ERROR', message: 'Internal server error.' },
-  });
-}
-
-async function parseJsonBody(request) {
-  const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
-  if (contentType !== 'application/json') {
-    return undefined;
-  }
-
-  const chunks = [];
-  for await (const chunk of request) {
-    chunks.push(chunk);
-  }
-  if (chunks.length === 0) {
-    return undefined;
-  }
-
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch {
-    throw new HttpError(400, 'INVALID_JSON', 'Request body must contain valid JSON.');
   }
 }
 
-async function readStaticFile(publicDirectory, requestPath) {
-  let realPublicDirectory;
-  try {
-    realPublicDirectory = await realpath(publicDirectory);
-  } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-      return undefined;
-    }
-    throw error;
+function jsonRequest(method, body, userId) {
+  const headers = { 'content-type': 'application/json' };
+  if (userId !== undefined) {
+    headers['x-user-id'] = userId;
   }
-
-  let decodedPath;
-  try {
-    decodedPath = decodeURIComponent(requestPath);
-  } catch {
-    throw new HttpError(400, 'INVALID_PATH', 'Request path contains invalid encoding.');
-  }
-
-  const relativeRequestPath = decodedPath === '/' ? 'index.html' : decodedPath.slice(1);
-  const candidate = resolve(realPublicDirectory, relativeRequestPath);
-  if (!isWithinDirectory(realPublicDirectory, candidate)) {
-    return undefined;
-  }
-
-  let realFilePath;
-  try {
-    realFilePath = await realpath(candidate);
-  } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-      return undefined;
-    }
-    throw error;
-  }
-  if (!isWithinDirectory(realPublicDirectory, realFilePath)) {
-    return undefined;
-  }
-
-  const fileStats = await stat(realFilePath);
-  if (!fileStats.isFile()) {
-    return undefined;
-  }
-
   return {
-    content: await readFile(realFilePath),
-    contentType: CONTENT_TYPES.get(extname(realFilePath).toLowerCase()) ?? 'application/octet-stream',
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   };
 }
 
-export function createApp({
-  publicDirectory = DEFAULT_PUBLIC_DIRECTORY,
-  router = new Router(),
-  repository = new MemoryRepository(),
-  paymentGateway = mockPaymentGateway,
-} = {}) {
-  if (!(router instanceof Router)) {
-    throw new TypeError('The HTTP app requires a Router instance.');
-  }
+test('mock payment gateway succeeds or declines without receiving card details', async () => {
+  assert.deepEqual(await charge({ amountCents: 500, decline: false }), { status: 'succeeded' });
+  assert.deepEqual(await charge({ amountCents: 500, decline: true }), { status: 'declined' });
+});
 
-  registerApiRoutes(router, {
-    eventService: createEventService(repository),
-    bookingService: createBookingService(repository, paymentGateway),
+test('API creates, publishes, searches, books, and pays with ownership and decline rules', async () => {
+  const charges = [];
+  const paymentGateway = {
+    async charge(request) {
+      charges.push(request);
+      return { status: request.decline ? 'declined' : 'succeeded' };
+    },
+  };
+
+  await withServer(createApp({ paymentGateway }), async (baseUrl) => {
+    const missingIdentity = await fetch(
+      `${baseUrl}/api/events`,
+      jsonRequest('POST', {
+        title: 'Lagos Tech Meetup',
+        city: 'Lagos',
+        venue: 'Central Hall',
+        date: '2026-12-05',
+      }),
+    );
+    assert.equal(missingIdentity.status, 400);
+    assert.deepEqual(await missingIdentity.json(), {
+      error: { code: 'VALIDATION', message: 'The x-user-id header is required.' },
+    });
+
+    const createResponse = await fetch(
+      `${baseUrl}/api/events`,
+      jsonRequest(
+        'POST',
+        {
+          title: 'Lagos Tech Meetup',
+          city: 'Lagos',
+          venue: 'Central Hall',
+          date: '2026-12-05',
+        },
+        'organizer-1',
+      ),
+    );
+    assert.equal(createResponse.status, 201);
+    const event = await createResponse.json();
+    assert.equal(event.published, false);
+
+    const hiddenEvents = await fetch(`${baseUrl}/api/events`);
+    assert.deepEqual(await hiddenEvents.json(), { events: [] });
+
+    const wrongOrganizer = await fetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      jsonRequest('POST', { name: 'General', priceCents: 5000, capacity: 3 }, 'organizer-2'),
+    );
+    assert.equal(wrongOrganizer.status, 403);
+    assert.equal((await wrongOrganizer.json()).error.code, 'FORBIDDEN');
+
+    const tierResponse = await fetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      jsonRequest('POST', { name: 'General', priceCents: 5000, capacity: 3 }, 'organizer-1'),
+    );
+    assert.equal(tierResponse.status, 201);
+    const tier = await tierResponse.json();
+
+    const publishResponse = await fetch(
+      `${baseUrl}/api/events/${event.id}/publish`,
+      jsonRequest('POST', undefined, 'organizer-1'),
+    );
+    assert.equal(publishResponse.status, 200);
+    assert.equal((await publishResponse.json()).published, true);
+
+    const searchResponse = await fetch(
+      `${baseUrl}/api/events?q=MEETUP&city=lagos&maxPriceCents=5000&onlyAvailable=true&sortBy=price`,
+    );
+    assert.equal(searchResponse.status, 200);
+    assert.deepEqual((await searchResponse.json()).events.map(({ id }) => id), [event.id]);
+
+    const bookingResponse = await fetch(
+      `${baseUrl}/api/bookings`,
+      jsonRequest('POST', { eventId: event.id, tierId: tier.id, quantity: 2 }, 'attendee-1'),
+    );
+    assert.equal(bookingResponse.status, 201);
+    const booking = await bookingResponse.json();
+    assert.equal(booking.status, 'pending');
+    assert.equal(booking.totalCents, 10000);
+
+    const soldOutResponse = await fetch(
+      `${baseUrl}/api/bookings`,
+      jsonRequest('POST', { eventId: event.id, tierId: tier.id, quantity: 2 }, 'attendee-2'),
+    );
+    assert.equal(soldOutResponse.status, 409);
+    assert.equal((await soldOutResponse.json()).error.code, 'SOLD_OUT');
+
+    const wrongAttendee = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      jsonRequest('POST', { decline: false }, 'attendee-2'),
+    );
+    assert.equal(wrongAttendee.status, 403);
+    assert.equal(charges.length, 0);
+
+    const declinedResponse = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      jsonRequest('POST', { decline: true }, 'attendee-1'),
+    );
+    assert.equal(declinedResponse.status, 402);
+    assert.equal((await declinedResponse.json()).error.code, 'PAYMENT_DECLINED');
+
+    const paidResponse = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      jsonRequest('POST', { decline: false }, 'attendee-1'),
+    );
+    assert.equal(paidResponse.status, 200);
+    assert.equal((await paidResponse.json()).status, 'paid');
+    assert.deepEqual(charges, [
+      { amountCents: 10000, decline: true },
+      { amountCents: 10000, decline: false },
+    ]);
+
+    const repeatedPayment = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/pay`,
+      jsonRequest('POST', { decline: false }, 'attendee-1'),
+    );
+    assert.equal(repeatedPayment.status, 409);
+    assert.equal((await repeatedPayment.json()).error.code, 'INVALID_TRANSITION');
+    assert.equal(charges.length, 2);
+
+    const paidCancellation = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/cancel`,
+      jsonRequest('POST', undefined, 'attendee-1'),
+    );
+    assert.equal(paidCancellation.status, 409);
+    assert.equal((await paidCancellation.json()).error.code, 'INVALID_TRANSITION');
+
+    const inventoryAfterPaidCancellation = await fetch(`${baseUrl}/api/events`);
+    const eventsAfterPaidCancellation = await inventoryAfterPaidCancellation.json();
+    assert.equal(eventsAfterPaidCancellation.events[0].tiers[0].available, 1);
   });
-  router.add('GET', '/health', () => ({
-    statusCode: 200,
-    body: { status: 'ok' },
-  }));
+});
 
-  return createServer(async (request, response) => {
-    try {
-      let requestUrl;
-      try {
-        requestUrl = new URL(request.url, 'http://localhost');
-      } catch {
-        throw new HttpError(400, 'INVALID_PATH', 'Request path is invalid.');
-      }
+test('API validates events, requires tiers to publish, and cancels unpaid bookings', async () => {
+  await withServer(createApp(), async (baseUrl) => {
+    const missingTitle = await fetch(
+      `${baseUrl}/api/events`,
+      jsonRequest(
+        'POST',
+        { title: '   ', city: 'Lagos', venue: 'Hall', date: '2026-12-05' },
+        'organizer-1',
+      ),
+    );
+    assert.equal(missingTitle.status, 400);
+    assert.deepEqual(await missingTitle.json(), {
+      error: { code: 'VALIDATION', message: 'Event title must be a non-empty string.' },
+    });
 
-      const body = await parseJsonBody(request);
-      const match = router.match(request.method, requestUrl.pathname);
-      if (match !== undefined) {
-        const result = await match.handler({
-          request,
-          params: match.params,
-          body,
-          url: requestUrl,
-        });
-        if (result === null || typeof result !== 'object' || !('body' in result)) {
-          throw new TypeError('Route handlers must return a response body.');
-        }
-        sendJson(response, result.statusCode ?? 200, result.body);
-        return;
-      }
+    const invalidEvent = await fetch(
+      `${baseUrl}/api/events`,
+      jsonRequest(
+        'POST',
+        { title: 'Invalid Date', city: 'Lagos', venue: 'Hall', date: '2026-02-30' },
+        'organizer-1',
+      ),
+    );
+    assert.equal(invalidEvent.status, 400);
+    assert.equal((await invalidEvent.json()).error.code, 'VALIDATION');
 
-      if (requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/')) {
-        throw new HttpError(404, 'NOT_FOUND', 'API route not found.');
-      }
+    const createResponse = await fetch(
+      `${baseUrl}/api/events`,
+      jsonRequest(
+        'POST',
+        { title: 'Food Fair', city: 'Lagos', venue: 'Park', date: '2026-12-05' },
+        'organizer-1',
+      ),
+    );
+    const event = await createResponse.json();
 
-      if (request.method === 'GET') {
-        const file = await readStaticFile(publicDirectory, requestUrl.pathname);
-        if (file !== undefined) {
-          response.writeHead(200, {
-            'Content-Type': file.contentType,
-            'Content-Length': file.content.length,
-          });
-          response.end(file.content);
-          return;
-        }
-      }
+    const missingTierName = await fetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      jsonRequest('POST', { name: '   ', priceCents: 2500, capacity: 1 }, 'organizer-1'),
+    );
+    assert.equal(missingTierName.status, 400);
+    assert.deepEqual(await missingTierName.json(), {
+      error: { code: 'VALIDATION', message: 'Tier name must be a non-empty string.' },
+    });
 
-      throw new HttpError(404, 'NOT_FOUND', 'Resource not found.');
-    } catch (error) {
-      sendError(response, error);
-    }
+    const publishWithoutTiers = await fetch(
+      `${baseUrl}/api/events/${event.id}/publish`,
+      jsonRequest('POST', undefined, 'organizer-1'),
+    );
+    assert.equal(publishWithoutTiers.status, 409);
+    assert.equal((await publishWithoutTiers.json()).error.code, 'INVALID_STATE');
+
+    const tierResponse = await fetch(
+      `${baseUrl}/api/events/${event.id}/tiers`,
+      jsonRequest('POST', { name: 'General', priceCents: 2500, capacity: 1 }, 'organizer-1'),
+    );
+    const tier = await tierResponse.json();
+    await fetch(
+      `${baseUrl}/api/events/${event.id}/publish`,
+      jsonRequest('POST', undefined, 'organizer-1'),
+    );
+
+    const bookingResponse = await fetch(
+      `${baseUrl}/api/bookings`,
+      jsonRequest('POST', { eventId: event.id, tierId: tier.id, quantity: 1 }, 'attendee-1'),
+    );
+    const booking = await bookingResponse.json();
+
+    const cancelledResponse = await fetch(
+      `${baseUrl}/api/bookings/${booking.reference}/cancel`,
+      jsonRequest('POST', undefined, 'attendee-1'),
+    );
+    assert.equal(cancelledResponse.status, 200);
+    assert.equal((await cancelledResponse.json()).status, 'cancelled');
+
+    const availableEvents = await fetch(`${baseUrl}/api/events?onlyAvailable=true`);
+    const result = await availableEvents.json();
+    assert.equal(result.events[0].tiers[0].available, 1);
   });
-}
+});
