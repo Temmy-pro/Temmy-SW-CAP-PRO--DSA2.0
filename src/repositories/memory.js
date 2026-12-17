@@ -1,3 +1,5 @@
+import { DomainError } from '../domain/errors.js';
+
 export class MemoryRepository {
   #events = new Map();
   #tiers = new Map();
@@ -40,6 +42,11 @@ export class MemoryRepository {
   }
 
   async createBooking(booking) {
+    const tier = this.#tiers.get(booking.tierId);
+    if (tier === undefined || tier.available < booking.quantity) {
+      throw new DomainError('SOLD_OUT', 'Not enough tickets remain in this tier.');
+    }
+    tier.available -= booking.quantity;
     this.#bookings.set(booking.reference, booking);
     return booking;
   }

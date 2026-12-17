@@ -7,6 +7,8 @@
     "demo": "node scripts/demo.js",
     "benchmark": "node scripts/benchmark-lookup.js",
     "test": "node --test",
-    "start": "node scripts/services/server.js"
+    "start": "node scripts/services/server.js",
+    "seed": "node scripts/seed.js",
+    "oversell": "node scripts/oversell-demo.js"
   }
 }

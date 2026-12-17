@@ -79,4 +79,8 @@ List every file you changed and anything you were unsure about.
 
 The Definition of done in [user-stories.md](user-stories.md) applies to every story in this build.
 
+## Run Build 5
+
+Run `npm run seed` to add the demo event once, `npm start` to run the API with its persistent SQLite database at `data/ticketing.sqlite`, and `npm run oversell` to try 50 simultaneous bookings against a fresh one-seat database. Run `npm test` to verify the one-seat concurrency rule and that SQLite data survives closing and reopening the database.
+
 [All milestones](milestones.md) · [Build 4](build-4.md) · [Build 6](build-6.md)

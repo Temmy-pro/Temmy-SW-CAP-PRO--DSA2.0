@@ -79,10 +79,6 @@ export function createBookingService(repository, paymentGateway = mockPaymentGat
       if (tier === undefined || tier.eventId !== event.id) {
         throw new DomainError('NOT_FOUND', `Ticket tier "${tierId}" was not found.`);
       }
-      if (tier.available < quantity) {
-        throw new DomainError('SOLD_OUT', `Only ${tier.available} ticket(s) remain in this tier.`);
-      }
-
       const totalCents = tier.priceCents * quantity;
       if (!Number.isSafeInteger(totalCents)) {
         throw new DomainError('VALIDATION', 'Booking total must be a safe whole number of cents.');
@@ -102,8 +98,6 @@ export function createBookingService(repository, paymentGateway = mockPaymentGat
         totalCents,
         status: 'pending',
       };
-      tier.available -= quantity;
-      await repository.saveTier(tier);
       return repository.createBooking(booking);
     },
 
