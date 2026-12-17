@@ -28,3 +28,10 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What I asked:** Add the booking state machine, layered architecture documentation, a Node HTTP server with static-file serving and health checks, configuration, and tests.
 - **What came back:** Added the state machine, HTTP router and app, server configuration and entry point, and focused state-machine, router, and HTTP tests. The architecture diagrams and `start` script were already present and were retained.
 - **What was wrong (or "nothing"):** No behavior from the existing domain needed changing; all automated tests passed.
+
+## Build 5
+
+### Prompts 1 and 2: SQLite and the overselling fix (docs/build-5.md)
+- **What I asked:** Persist the existing API data in SQLite, seed a demo event, and reproduce then prevent overselling with 50 simultaneous bookings.
+- **What came back:** Added the SQLite schema and repository, connected the server to a persistent database, and added seed, oversell, and concurrency-test scripts.
+- **What was wrong (or "nothing"):** A read/check/save baseline let all 50 requests create bookings while inventory recorded only one seat sold. Seat reservation now uses one conditional SQLite update in the booking transaction; the final demo and tests report one success, 49 `SOLD_OUT`, and one seat sold.
